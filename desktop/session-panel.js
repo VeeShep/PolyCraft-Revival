@@ -169,6 +169,8 @@
     }
     async function run(callback) {
       if (busy || !root.polycraft) return;
+      // Transfer through plain text before disabling settings to avoid macOS activation loss after password entry.
+      if (!$('connection-settings').disabled) $('room-name').focus();
       busy = true; render();
       try { await root.polycraft.runAction(async () => { try { await callback(); } catch (error) { session.notify(error.message); } }); }
       catch (error) { session.notify(error.message); }

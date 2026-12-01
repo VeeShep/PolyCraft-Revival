@@ -104,7 +104,7 @@ test('the real panel waits for the development disclaimer, supports cancellation
     addEventListener(name, callback, options) { const entries = this.listeners.get(name) || []; entries.push({ callback, once: options?.once }); this.listeners.set(name, entries); }
     fire(name, event = {}) { const entries = [...(this.listeners.get(name) || [])]; return Promise.all(entries.map(entry => { if (entry.once) this.listeners.set(name, this.listeners.get(name).filter(item => item !== entry)); return entry.callback(event); })); }
     querySelectorAll() { return []; } replaceChildren(...values) { this.children = values; } get options() { return this.children; }
-    focus() {} select() { this.selected = true; } showModal() { this.open = true; } close(value) { this.returnValue = value; this.open = false; return this.fire('close'); }
+    focus() { context.document.activeElement = this; } select() { this.selected = true; } showModal() { this.open = true; } close(value) { this.returnValue = value; this.open = false; return this.fire('close'); }
   }
   const f = fixture(), elements = new Map(), get = id => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id); };
   f.controls.paused = false; f.controls.pause = value => { f.controls.paused = value; };
@@ -112,6 +112,26 @@ test('the real panel waits for the development disclaimer, supports cancellation
   const context = { ...f.runtime, document: { getElementById: get, createElement: () => new Element(), querySelector: () => null }, setInterval() {}, navigator: {} };
   f.runtime.desktop.direct = async (operation, options) => { f.calls.push(['direct-operation', operation, options]); return { address: '203.0.113.7' }; };
   vm.runInNewContext(fs.readFileSync('desktop/session-panel.js', 'utf8'), context);
+  await t.test('password actions transfer focus before disabling connection fields, retaining secrets and normal canvas restoration', async () => {
+    for (const [passwordId, buttonFocused] of [['room-password', true], ['turn-password', true], ['room-password', false], ['turn-password', false]]) {
+      await get('multiplayer').fire('click');
+      const textId = 'room-name';
+      const password = get(passwordId), text = get(textId), originalFocus = text.focus, transitions = [];
+      password.value = 'temporary-secret'; password.focus();
+      if (buttonFocused) get('close-multiplayer').focus();
+      text.focus = function () {
+        assert.equal(get('connection-settings').disabled, false, 'Transfer focus while the text field is still enabled.');
+        assert.equal(context.document.activeElement, buttonFocused ? get('close-multiplayer') : password); transitions.push(textId); originalFocus.call(this);
+      };
+      try {
+        await get('close-multiplayer').fire('click');
+        assert.deepEqual(transitions, [textId]);
+        assert.equal(password.value, 'temporary-secret');
+        assert.equal(context.document.activeElement, get('turbulenz_game_engine_canvas'));
+        assert.equal(f.controls.paused, false);
+      } finally { text.focus = originalFocus; }
+    }
+  });
   await get('multiplayer').fire('click'); assert.equal(f.controls.paused, true);
   let attempt = get('host-island').fire('click'); await Promise.resolve();
   assert.equal(get('multiplayer-warning').open, true); assert.deepEqual(f.calls, []);
