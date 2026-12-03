@@ -116,7 +116,15 @@ module.exports = async function roomCode({ host, focusHost, directory }) {
       stage = 'end room through menu'; assert.equal(admissions.length, 4); await click(host, focusHost, '#multiplayer'); await click(host, focusHost, '#end-session');
       await host.waitForFunction(() => !window.polycraft.controls.onlineWorld);
       const deadline = Date.now() + 5000; while (service.rooms.size && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
-      assert.equal(service.rooms.size, 0); console.log('PASS: actual End session saves the island and removes the room.');
+      assert.equal(service.rooms.size, 0);
+      await click(host, focusHost, '#copy-network-report');
+      await host.waitForFunction(() => !document.getElementById('network-report').hidden && !!document.getElementById('network-report').value);
+      const report = JSON.parse(await host.locator('#network-report').inputValue());
+      assert.equal(report.version, 1); assert.equal(report.role, null); assert.deepEqual(report.peers, []);
+      assert.ok(Array.isArray(report.rtcFailures) && report.rtcFailures.length <= 8);
+      fs.writeFileSync(path.join(directory, 'room-ended-connection-report.json'), JSON.stringify(report, null, 2) + '\n');
+      console.log('Host retained RTC failures after End session:', JSON.stringify(report.rtcFailures));
+      console.log('PASS: actual End session saves the island and removes the room.');
     },
     async close() { await host.evaluate(() => window.restoreWorkerRoomErrors?.()).catch(() => {}); await service.close(); }
   };
