@@ -104,9 +104,9 @@ If joining fails, keep the exact error and choose **Copy connection report** bef
 
 Use complete fresh invitations/replies and matching development builds. Room-name play requires protocol 4 and matching current clients; game compatibility is listed above. Check your room-service address, host approval, firewall and STUN/TURN configuration. If direct routes fail and no relay is configured, a room code alone cannot make the connection reachable. Deployment, physical LAN/WAN, cross-platform and multi-hour acceptance remain open; [RESTORATION_STATUS.md](RESTORATION_STATUS.md) records verified evidence separately. Historical developer-console procedures and earlier build limitations remain in Git history and the restoration checkpoints.
 
-### Beta109 quick playtest
+### Beta110 quick playtest
 
-Playtesters can use their own computers; a VM is optional. Everyone should use the same Beta109 build and a new named test island.
+Playtesters can use their own computers; a VM is optional. Everyone should use the same Beta110 build and a new named test island.
 
 1. **Solo smoke check:** load the island, try movement/fullscreen and switching to another app and back, craft a resource, then save, close and reopen. Report missing graphics, flickering or lost input.
 2. **Join and move:** connect one guest, note the actual connection path in Multiplayer, then move and gather through a normal autosave. Note any pause or stutter and whether it affects the host, guest or both.
