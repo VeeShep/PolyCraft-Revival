@@ -409,7 +409,7 @@
             const frame = { session: this.session, peer: this.peer, sequence: ++this.sentSequence, transfer, kind, index, chunks, bytes: bytes.length, data: base64(bytes.subarray(index * CHUNK_BYTES, (index + 1) * CHUNK_BYTES)) };
             const text = JSON.stringify(frame);
             requireValue(Number.isSafeInteger(frame.sequence) && Number.isSafeInteger(transfer) && text.length <= MAX_FRAME, 'Invalid outgoing game frame.');
-            this.channel.send(text);
+            await this.channel.send(text);
             this.trafficStarted ??= performance.now(); this.sentBytes += encoder.encode(text).length; this.sentFrames++;
           }
         });

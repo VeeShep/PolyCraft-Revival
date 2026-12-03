@@ -19,13 +19,14 @@
       super({ ...options, direct: true }); this.desktop = options.desktop; this.kind = 'direct';
       const link = this, channel = this.channel = new EventTarget();
       channel.readyState = 'connecting'; channel.bufferedAmount = 0;
-      channel.send = text => {
+      channel.send = async text => {
         const bytes = new TextEncoder().encode(text).length;
         channel.bufferedAmount += bytes;
-        link.desktop.direct('send', { id: link.peer, data: text }).then(() => {
+        try { await link.desktop.direct('send', { id: link.peer, data: text }); }
+        finally {
           channel.bufferedAmount -= bytes;
-          if (channel.bufferedAmount <= 128 * 1024) channel.dispatchEvent(new Event('bufferedamountlow'));
-        }).catch(error => link.fail(error));
+          if (!link.closed && channel.bufferedAmount <= 128 * 1024) channel.dispatchEvent(new Event('bufferedamountlow'));
+        }
       };
       channel.close = () => { channel.readyState = 'closed'; this.unsubscribe?.(); this.desktop.direct('close', { id: this.peer }).catch(() => {}); };
       this.unsubscribe = this.desktop.onDirect(event => {

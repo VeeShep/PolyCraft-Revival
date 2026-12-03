@@ -23,6 +23,44 @@ async function until(check) {
   while (!check()) { if (Date.now() > deadline) throw new Error('Timed out waiting for direct transport'); await new Promise(resolve => setTimeout(resolve, 5)); }
 }
 
+function deferredPeer(t) {
+  const writes = [], errors = [], listeners = new Set();
+  const desktop = { onDirect(callback) { listeners.add(callback); return () => listeners.delete(callback); }, direct(operation, options) {
+    if (operation !== 'send') return Promise.resolve();
+    return new Promise((resolve, reject) => writes.push({ text: options.data, resolve, reject }));
+  } };
+  const peer = new DirectPeer({ role: 'host', session: randomUUID(), peer: randomUUID(), nonce: randomUUID(), pvp: false, expires: Date.now() + 10000, desktop, onError: error => errors.push(error) });
+  peer.activate();
+  t.after(() => { peer.close(); for (const write of writes) write.reject(new Error('Test connection closed.')); });
+  return { peer, writes, errors, listeners };
+}
+test('direct transfers wait for each native write before advancing or reporting completion', async t => {
+  const f = deferredPeer(t), payload = { text: 'x'.repeat(require('../desktop/multiplayer.js').CHUNK_BYTES * 2) };
+  let settled = false;
+  const sending = f.peer.send('snapshot', payload); sending.then(() => { settled = true; }, () => { settled = true; });
+  await until(() => f.writes.length > 0); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.writes.length, 1, 'Only one IPC write may be outstanding.'); assert.equal(settled, false); assert.equal(f.peer.sentFrames, 0);
+  const chunks = JSON.parse(f.writes[0].text).chunks;
+  for (let index = 0; index < chunks; index++) {
+    await until(() => f.writes.length === index + 1);
+    assert.ok(f.peer.channel.bufferedAmount > 0); f.writes[index].resolve();
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  await sending;
+  assert.equal(f.peer.channel.bufferedAmount, 0); assert.equal(f.peer.pendingSends, 0); assert.equal(f.peer.sentFrames, chunks);
+  assert.equal(f.peer.sentBytes, f.writes.reduce((sum, row) => sum + Buffer.byteLength(row.text), 0)); assert.equal(f.errors.length, 0);
+});
+test('a failed native direct write rejects its transfer, retires queued chunks and releases buffered bytes once', async t => {
+  const f = deferredPeer(t), failure = new Error('Native socket closed during write.');
+  const sending = f.peer.send('snapshot', { text: 'x'.repeat(require('../desktop/multiplayer.js').CHUNK_BYTES * 2) }); sending.catch(() => {});
+  const queued = f.peer.send('update', { tick: 1 }); queued.catch(() => {});
+  await until(() => f.writes.length > 0); f.writes[0].reject(failure);
+  await assert.rejects(sending, error => error === failure);
+  await assert.rejects(queued, /not connected/);
+  assert.equal(f.writes.length, 1); assert.equal(f.peer.channel.bufferedAmount, 0); assert.equal(f.peer.pendingSends, 0);
+  assert.equal(f.peer.closed, true); assert.deepEqual(f.errors, [failure]); assert.equal(f.listeners.size, 0); assert.equal(f.peer.sentFrames, 0);
+});
+
 test('encrypted loopback transfers use shared framing, wait for guest activation, reject authoritative guest edits and clean up', async t => {
   const h = bridge(), g = bridge(), hostMessages = [], guestMessages = [];
   t.after(async () => { await h.native.stop(); await g.native.stop(); });
