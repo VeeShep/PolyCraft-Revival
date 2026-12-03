@@ -1,6 +1,18 @@
 'use strict';
 const { test } = require('node:test'), assert = require('node:assert/strict'), vm = require('node:vm'), path = require('node:path');
-const { bindHost, bindGuest, focusWindow } = require('./coop-room-code.cjs');
+const { bindHost, bindGuest, focusWindow, observeHero } = require('./coop-room-code.cjs');
+test('room rejoin observation reads native hero state without capturing, settling or changing progress', () => {
+  const progress = Object.freeze({ xp: 430 }), economy = Object.freeze({ resource: Object.freeze([300, 133]), softCurrency: 61 }), position = Object.freeze([10, 1, 20]);
+  const components = { ECResourceCarrier: { getResource: type => [0, 0][type] }, ECFirearm: { mainWeaponName: 'wp_h_shotgun', getAmmo: () => 2 },
+    ECInventory: { getHeldWeapon: () => 'wp_h_shotgun' }, ECHealth: { getHealth: () => 50, getMaxHealth: () => 50 } };
+  const players = { active: new Map([['saved-hero', { model: { progress }, hero: { getv3Location: () => position, getEC: name => components[name] } }]]),
+    registry: { data: { players: [{ id: 'host' }, { id: 'saved-hero' }], economy } }, captureHero() { assert.fail('Observing must not settle or capture a hero.'); } };
+  const root = { hostWorld: { players } }, read = vm.runInNewContext('(' + observeHero.toString() + ')', { window: root });
+  const result = JSON.parse(JSON.stringify(read('saved-hero')));
+  assert.deepEqual(result, { progress: { xp: 430 }, location: [10, 1, 20], health: { current: 50, maximum: 50 },
+    inventory: { weapon: 'wp_h_shotgun', mainWeapon: 'wp_h_shotgun', ammo: 2, temporaryAmmo: 0, carried: [0, 0] }, ids: ['host', 'saved-hero'], economy: { resource: [300, 133], softCurrency: 61 }, active: 1 });
+  assert.throws(() => read('missing-hero')); assert.equal(players.active.size, 1); assert.equal(progress.xp, 430);
+});
 test('room UI observation binds the actual host world and forwards transport errors without changing their result', () => {
   const failure = new Error('native error'), calls = [], transport = { onError(...args) { assert.equal(this, transport); calls.push(args); throw failure; } };
   const previous = transport.onError, world = { players: {}, transport }, root = { polycraft: { controls: { onlineWorld: world } } };

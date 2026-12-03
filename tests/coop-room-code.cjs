@@ -30,6 +30,10 @@ module.exports = async function roomCode({ host, focusHost, directory }) {
   const service = createRoomServer(), settings = { room: 'temporary-earned-island', password: 'temporary room password' }, admissions = [];
   let stage = 'start local room service';
   const click = async (page, focused, selector) => { await focused(); await page.locator(selector).click(); };
+  const guestFocus = (page, app) => async () => {
+    await app.evaluate(focusWindow);
+    await page.bringToFront(); await waitForAsyncCondition(page, async () => document.hasFocus() && await window.desktop.windowFocused(), null, { timeout: 5000 });
+  };
   const connection = async (page, focused, selector) => {
     await click(page, focused, selector); await page.locator('#multiplayer-warning[open]').waitFor();
     await click(page, focused, '#multiplayer-warning button[value="continue"]'); await page.locator('#multiplayer-warning').waitFor({ state: 'hidden' });
@@ -37,7 +41,7 @@ module.exports = async function roomCode({ host, focusHost, directory }) {
   const configure = async (page, focused) => {
     await click(page, focused, '#multiplayer');
     await page.locator('#room-server').fill(settings.url); await page.locator('#room-name').fill(settings.room); await page.locator('#room-password').fill(settings.password);
-    await page.locator('#webrtc-settings > summary').click();
+    if (await page.locator('#webrtc-settings').getAttribute('open') === null) await page.locator('#webrtc-settings > summary').click();
     await page.locator('#stun-urls').fill(settings.stun);
     assert.equal(await page.locator('#turn-urls').inputValue(), '');
   };
@@ -62,13 +66,10 @@ module.exports = async function roomCode({ host, focusHost, directory }) {
   } catch (error) { await capture(); await service.close(); throw error; }
   return {
     async join({ page, app, hero, index }) {
-      const focused = async () => {
-        await app.evaluate(focusWindow);
-        await page.bringToFront(); await waitForAsyncCondition(page, async () => document.hasFocus() && await window.desktop.windowFocused(), null, { timeout: 5000 });
-      };
+      const focused = guestFocus(page, app);
       try {
         stage = 'request guest ' + (index + 1); await configure(page, focused); const name = 'Temporary earned guest ' + (index + 1); await page.locator('#room-guest-name').fill(name);
-        if (index === 0) {
+        if (index === 0 && admissions.length === 0) {
           stage = 'reject incorrect password'; await page.locator('#room-password').fill(settings.password.toUpperCase()); await connection(page, focused, '#join-room');
           await page.waitForFunction(() => document.getElementById('multiplayer-status').textContent.includes('incorrect'));
           assert.equal(service.rooms.get(settings.room).guests.size, 0); assert.equal(await page.evaluate(() => !!window.polycraft.controls.guestWorld), false); assert.equal(await page.locator('#room-password').inputValue(), '');
@@ -89,8 +90,30 @@ module.exports = async function roomCode({ host, focusHost, directory }) {
         console.log('PASS: real room menu approves saved hero without invitation copying:', JSON.stringify({ guest: index + 1, hero, path: route.path }));
       } catch (error) { await capture(page, app); throw error; }
     },
+    async rejoin({ page, app, hero, reconnect }) {
+      const focused = guestFocus(page, app);
+      try {
+        stage = 'leave room through guest menu'; assert.equal(admissions.length, 3);
+        await click(page, focused, '#multiplayer'); await click(page, focused, '#end-session');
+        await page.waitForFunction(() => !window.polycraft.controls.guestWorld);
+        await host.waitForFunction(hero => !window.hostWorld.players.active.has(hero) && !window.hostWorld.guestSlots.has(hero), hero);
+        const saved = await host.evaluate(hero => ({ player: window.hostWorld.players.registry.player(hero), economy: window.hostWorld.players.registry.data.economy,
+          ids: window.hostWorld.players.registry.data.players.map(player => player.id), active: window.hostWorld.players.active.size }), hero);
+        assert.equal(saved.active, 3); assert.equal(saved.ids.length, 4); assert.equal(new Set(saved.ids).size, 4); assert.equal(service.rooms.size, 1);
+        await click(page, focused, '#close-multiplayer');
+        await page.waitForFunction(() => !document.getElementById('multiplayer-dialog').open && !window.polycraft.controls.paused && window.polycraft.controls.ready());
+        stage = 'request same saved hero again'; await reconnect();
+        const restored = await host.evaluate(observeHero, hero);
+        assert.deepEqual(restored.progress, saved.player.progress); assert.deepEqual(restored.inventory, saved.player.inventory); assert.deepEqual(restored.health, saved.player.health);
+        assert.ok(Math.hypot(...restored.location.map((value, index) => value - saved.player.location[index])) < 0.05, 'Rejoin restores the saved position without walking or teleporting.');
+        assert.deepEqual(restored.ids, saved.ids); assert.deepEqual(restored.economy, saved.economy); assert.equal(restored.active, 4);
+        assert.equal(admissions.length, 4); assert.equal(admissions[3].hero, hero);
+        fs.writeFileSync(path.join(directory, 'room-code-rejoin.json'), JSON.stringify({ saved, restored }, null, 2));
+        console.log('PASS: actual guest Leave and fresh approval restore the same saved hero without duplicating party or economy.');
+      } catch (error) { await capture(page, app); throw error; }
+    },
     async end() {
-      stage = 'end room through menu'; assert.equal(admissions.length, 3); await click(host, focusHost, '#multiplayer'); await click(host, focusHost, '#end-session');
+      stage = 'end room through menu'; assert.equal(admissions.length, 4); await click(host, focusHost, '#multiplayer'); await click(host, focusHost, '#end-session');
       await host.waitForFunction(() => !window.polycraft.controls.onlineWorld);
       const deadline = Date.now() + 5000; while (service.rooms.size && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
       assert.equal(service.rooms.size, 0); console.log('PASS: actual End session saves the island and removes the room.');
@@ -100,5 +123,14 @@ module.exports = async function roomCode({ host, focusHost, directory }) {
 };
 module.exports.bindHost = bindHost;
 module.exports.bindGuest = bindGuest;
+
+function observeHero(id) {
+  const world = window.hostWorld, entry = world.players.active.get(id), hero = entry.hero;
+  const carrier = hero.getEC('ECResourceCarrier'), firearm = hero.getEC('ECFirearm'), inventory = hero.getEC('ECInventory'), health = hero.getEC('ECHealth');
+  return { progress: entry.model.progress, location: Array.from(hero.getv3Location()), health: { current: health.getHealth(), maximum: health.getMaxHealth() },
+    inventory: { weapon: inventory.getHeldWeapon(), mainWeapon: firearm.mainWeaponName || null, ammo: firearm.getAmmo(), temporaryAmmo: firearm.temporaryWeaponAmmo || 0, carried: [carrier.getResource(0), carrier.getResource(1)] },
+    ids: world.players.registry.data.players.map(player => player.id), economy: world.players.registry.data.economy, active: world.players.active.size };
+}
+module.exports.observeHero = observeHero;
 
 module.exports.focusWindow = focusWindow;
