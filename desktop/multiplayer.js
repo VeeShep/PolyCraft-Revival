@@ -70,6 +70,17 @@
     });
   }
 
+  function connectionFailureDetails(value) {
+    const pick = (key, allowed) => { const item = value?.[key]; return allowed.includes(item) ? item : null; };
+    const errorDetail = pick('errorDetail', ['data-channel-failure', 'dtls-failure', 'fingerprint-failure', 'sctp-failure', 'sdp-syntax-error', 'hardware-encoder-not-available', 'hardware-encoder-error']);
+    const code = value?.sctpCauseCode;
+    return { role: pick('role', ['host', 'guest']), errorDetail,
+      sctpCauseCode: errorDetail === 'sctp-failure' && Number.isInteger(code) && code >= 0 && code <= 65535 ? code : null,
+      channelState: pick('channelState', ['connecting', 'open', 'closing', 'closed']),
+      connectionState: pick('connectionState', ['new', 'connecting', 'connected', 'disconnected', 'failed', 'closed']),
+      iceState: pick('iceState', ['new', 'checking', 'connected', 'completed', 'failed', 'disconnected', 'closed']) };
+  }
+
   class PeerLink {
     constructor({ role, session, peer, nonce, pvp, expires, iceServers = [], onMessage, onState, onError, direct = false, trickle = false, onCandidate }) {
       requireValue(['host', 'guest'].includes(role) && [session, peer, nonce].every(id => typeof id === 'string' && UUID.test(id)) && typeof pvp === 'boolean', 'Invalid peer settings.');
@@ -131,7 +142,12 @@
       channel.onerror = event => {
         // Chromium can report a remote close as SCTP User-Initiated Abort.
         if (channel.readyState === 'closed' && event?.error?.errorDetail === 'sctp-failure' && event.error.sctpCauseCode === 12) this.close('The other player disconnected.');
-        else this.fail(new Error('The game connection encountered an error.'));
+        else {
+          const error = new Error('The game connection encountered an error.');
+          error.rtcFailure = connectionFailureDetails({ role: this.role, errorDetail: event?.error?.errorDetail, sctpCauseCode: event?.error?.sctpCauseCode,
+            channelState: channel.readyState, connectionState: this.pc?.connectionState, iceState: this.pc?.iceConnectionState });
+          this.fail(error);
+        }
       };
       channel.onmessage = event => {
         try { this.receive(event.data); }
@@ -508,7 +524,7 @@
       this.peers.clear();
     }
   }
-  const api = { PROTOCOL, RUNTIME, CHUNK_BYTES, MAX_FRAME, MAX_TRANSFER, encodeInvitation, decodeInvitation, validateIceServers, PeerLink, HostSession };
+  const api = { PROTOCOL, RUNTIME, CHUNK_BYTES, MAX_FRAME, MAX_TRANSFER, encodeInvitation, decodeInvitation, validateIceServers, connectionFailureDetails, PeerLink, HostSession };
   if (typeof module !== 'undefined') module.exports = api;
   else root.PolycraftMultiplayer = api;
 })(globalThis);

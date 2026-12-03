@@ -1,8 +1,13 @@
 'use strict';
 (function (root) {
   class PlaytestSession {
-    constructor(runtime = root, changed = () => {}) { this.runtime = runtime; this.changed = changed; this.message = 'Not connected.'; this.offers = new Map(); }
+    constructor(runtime = root, changed = () => {}) { this.runtime = runtime; this.changed = changed; this.message = 'Not connected.'; this.offers = new Map(); this.rtcFailures = []; }
     notify(message) { this.message = message; this.changed(); }
+    recordFailure(error) {
+      if (!error?.rtcFailure) return;
+      this.rtcFailures.push({ time: Date.now(), ...this.runtime.PolycraftMultiplayer.connectionFailureDetails(error.rtcFailure) });
+      if (this.rtcFailures.length > 8) this.rtcFailures.shift();
+    }
     async connect(role, options, invitation, accepted) {
       if (!accepted) return false;
       const r = this.runtime, controls = r.polycraft.controls;
@@ -16,7 +21,7 @@
             if (state === 'closed') for (const [id, offer] of this.offers) if (offer.peer === peer) { this.offers.delete(id); if (this.outgoing === offer.invitation) this.outgoing = ''; }
             this.notify('Guest connection: ' + state + (details.path ? ' · ' + details.path : '') + (details.reason ? ' · ' + details.reason : ''));
           },
-          onError: (_peer, error) => this.notify(error.message) });
+          onError: (_peer, error) => { this.recordFailure(error); this.notify(error.message); } });
         let world;
         try {
           if (options.direct || options.autoNative) await transport.listen(options.direct || options.autoNative);
@@ -31,7 +36,7 @@
           await r.desktop.onlineMode(true);
           const Peer = invitation.trim().startsWith('polycraft-direct1.') ? r.PolycraftDirect.DirectPeer : r.PolycraftMultiplayer.PeerLink;
           joined = await Peer.join(invitation.trim(), { iceServers, desktop: r.desktop, trickle: options.trickle, onCandidate: options.onCandidate,
-            onError: error => this.notify(error.message),
+            onError: error => { this.recordFailure(error); this.notify(error.message); },
             onState: (state, details) => {
               this.notify('Host connection: ' + state + (details.path ? ' · ' + details.path : '') + (details.reason ? ' · ' + details.reason : ''));
               if (state === 'closed' && this.role === 'guest' && !this.stopping) this.end().then(() => this.notify('Host connection ended' + (details.reason ? ': ' + details.reason : '.'))).catch(error => this.notify(error.message));
@@ -48,7 +53,8 @@
       const r = this.runtime, controls = r.polycraft.controls;
       if (this.world || controls.onlineWorld || controls.guestWorld || !controls.ready() || connection.closed || connection.state !== 'connected' || connection.role !== 'guest') throw new Error('This checked guest connection cannot enter the island.');
       await r.desktop.onlineMode(true);
-      const earlier = connection.onState;
+      const earlier = connection.onState, earlierError = connection.onError, session = this;
+      connection.onError = function (...args) { session.recordFailure(args[0]); return earlierError?.apply(this, args); };
       connection.onState = (state, details) => {
         earlier?.(state, details);
         this.notify('Host connection: ' + state + (details.reason ? ' · ' + details.reason : ''));
@@ -57,7 +63,7 @@
       try {
         this.world = new r.PolycraftGuestWorld.GuestWorld(controls, connection);
         this.connection = connection; this.role = 'guest'; this.outgoing = ''; connection.probing = false;
-      } catch (error) { connection.onState = earlier; await r.desktop.onlineMode(false); throw error; }
+      } catch (error) { connection.onState = earlier; connection.onError = earlierError; await r.desktop.onlineMode(false); throw error; }
     }
     addGuest(name) {
       if (this.role !== 'host') throw new Error('Start hosting first.');
@@ -108,7 +114,9 @@
           setup: link.setup ? { stage: link.setup.stage, outcome: link.setup.outcome, durationMs: link.setup.durationMs } : null, traffic: link.traffic?.() || null };
       }));
       const roomTraffic = this.room ? await this.runtime.desktop.room?.('stats').catch(() => null) : null;
-      return { version: 1, appVersion: appVersion || null, role: this.role || null, room: this.room?.diagnostics?.() || null, roomTraffic: roomTraffic || null, peers };
+      const rtcFailures = this.rtcFailures.map(row => ({ time: Number.isSafeInteger(row.time) && row.time >= 0 ? row.time : null,
+        ...this.runtime.PolycraftMultiplayer.connectionFailureDetails(row) }));
+      return { version: 1, appVersion: appVersion || null, role: this.role || null, room: this.room?.diagnostics?.() || null, roomTraffic: roomTraffic || null, peers, rtcFailures };
     }
   }
   function iceSettings(stun, turn, username, credential, validate) {

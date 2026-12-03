@@ -75,6 +75,18 @@ test('route envelopes reject malformed attempts, stages, controls, candidates an
   const ice = [{ urls: ['stun:one', 'turn:two', 'stuns:three'], username: 'secret', credential: 'secret' }];
   assert.deepEqual(stunOnly(ice), [{ urls: ['stun:one', 'stuns:three'] }]); assert.equal(hasTurn(ice), true); assert.equal(hasTurn(stunOnly(ice)), false);
 });
+test('room route errors are recorded before admission, leaving admitted error ownership with the session', async () => {
+  const captured = [], failed = [], link = { closed: false }, attempt = { id: randomUUID(), stage: 'stun', local: [], remote: [] };
+  let onError;
+  const controller = Object.assign(Object.create(AutoRoomSession.prototype), { session: { recordFailure: error => captured.push(error) }, options: { iceServers: [] }, guestAttempt: attempt,
+    runtime: { PolycraftMultiplayer: { PeerLink: { async join(_, options) { onError = options.onError; options.onCreated(link); return { connection: link, reply: '' }; } } } },
+    failGuest: (value, error) => failed.push([value, error]) });
+  await controller.startGuest(attempt, 'test-offer');
+  const error = new Error('native route failure'); onError(error);
+  assert.deepEqual(captured, [error]); assert.deepEqual(failed, [[attempt, error]]);
+  attempt.selected = true; onError(error); assert.equal(captured.length, 1); assert.equal(failed.length, 1);
+  attempt.selected = false; delete controller.session.recordFailure; onError(error); assert.equal(failed.length, 2);
+});
 test('automatic room admission tries forwarding, opt-in UPnP and STUN in order, attaches once and ignores stale controls', async t => {
   const f = await fixture(t, { upnp: true }); await f.host.approve(f.entry.id, 'saved-hero'); await f.entry.running;
   assert.deepEqual(f.order, ['forward', 'map', 'upnp', 'stun', 'attach', 'admit']); assert.equal(f.entry.route.admitted, true); assert.equal(f.hostTransport.peers.size, 1);

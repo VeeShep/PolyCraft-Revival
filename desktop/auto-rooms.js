@@ -220,7 +220,7 @@
         onCreated: link => { a.link = link; link.probing = true; },
         onCandidate: (value, link) => this.candidate(value, link),
         onMessage: (_message, link) => { if (link.probing) throw new Error('Game data arrived before route admission.'); },
-        onError: error => { if (!a.selected) this.failGuest(a, error); },
+        onError: error => { if (!a.selected) { this.session.recordFailure?.(error); this.failGuest(a, error); } },
         onState: state => {
           if (state === 'closed') this.renewals.peerClosed(a.link);
           if (a.cancelled || a.selected || this.guestAttempt !== a) return;

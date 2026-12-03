@@ -58,6 +58,15 @@ test('closed-channel SCTP user abort is a remote disconnect; all other native er
     connection.channel.onerror({ error }); assert.equal(states.length, 1, 'Late error events cannot repeat removal or diagnostics.');
   }
 });
+test('native channel failure diagnostics preserve pre-handler states without raw browser messages or private fields', t => {
+  mock(t);
+  const errors = [], connection = link(t, 'host', { onError: error => { assert.equal(connection.closed, false); errors.push(error); } });
+  connection.channel.readyState = 'closing'; connection.pc.connectionState = 'connected'; connection.pc.iceConnectionState = 'completed';
+  connection.channel.onerror({ error: { errorDetail: 'sctp-failure', sctpCauseCode: 12, message: 'private-address-password', stack: 'private-address-password' } });
+  assert.equal(connection.closed, true); assert.equal(errors[0].message, 'The game connection encountered an error.');
+  assert.deepEqual(errors[0].rtcFailure, { role: 'host', errorDetail: 'sctp-failure', sctpCauseCode: 12, channelState: 'closing', connectionState: 'connected', iceState: 'completed' });
+  assert.equal(JSON.stringify(errors[0].rtcFailure).includes('private-address-password'), false);
+});
 test('transient ICE loss retains the data channel and frame counters within grace, then closes a sustained outage', async t => {
   mock(t); t.mock.timers.enable({ apis: ['setTimeout'] });
   const states = [], connection = link(t, 'host', { onState: state => states.push(state) }), channel = connection.channel;

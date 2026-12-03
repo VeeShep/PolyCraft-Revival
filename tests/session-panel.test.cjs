@@ -4,12 +4,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const { PlaytestSession, iceSettings } = require('../desktop/session-panel.js');
-const { validateIceServers } = require('../desktop/multiplayer.js');
+const { validateIceServers, connectionFailureDetails } = require('../desktop/multiplayer.js');
 function fixture() {
   const calls = [], controls = { ready: () => true, manager: () => ({ getActiveGameState: () => ({ name: 'GamestatePlaying' }) }) };
   const registry = { data: { host: 'host', players: [{ id: 'host', name: 'Host' }] }, addPlayer(name) { const record = { id: 'guest-' + this.data.players.length, name }; this.data.players.push(record); return record; }, player(id) { return this.data.players.find(player => player.id === id); } };
   const runtime = { polycraft: { controls, bridge: {} }, desktop: { async onlineMode(value) { calls.push(['online', value]); } },
-    PolycraftMultiplayer: { validateIceServers, HostSession: class {
+    PolycraftMultiplayer: { validateIceServers, connectionFailureDetails, HostSession: class {
       constructor(options) { this.options = options; this.pvp = options.pvp; this.peers = new Map(); calls.push(['transport', options]); }
       close() { calls.push(['transport-close']); }
       async acceptReply(reply) { calls.push(['reply', reply]); }
@@ -224,4 +224,35 @@ test('connection reports contain only diagnostics, excluding names, saved identi
   assert.equal(JSON.stringify(report).includes(privateValue), false); assert.equal(Object.hasOwn(report.peers[0], 'name'), false);
   link.diagnostics = async () => { throw new Error(privateValue); };
   assert.equal((await f.session.report()).peers[0].path, 'unknown');
+});
+test('native failures remain bounded, redacted and copy-isolated after the hosted session ends', async () => {
+  const f = fixture(); await f.session.connect('host', { iceServers: [] }, '', true);
+  const notify = f.session.transport.options.onError, secret = 'private-address-password';
+  for (let code = 0; code < 10; code++) {
+    const error = new Error(secret); error.rtcFailure = { role: 'host', errorDetail: 'sctp-failure', sctpCauseCode: code, channelState: 'closing', connectionState: 'connected', iceState: 'completed', message: secret, address: secret };
+    notify('private-hero-id', error); error.rtcFailure.sctpCauseCode = 999;
+  }
+  notify('private-hero-id', new Error(secret)); await f.session.end();
+  const report = await f.session.report(); assert.equal(report.peers.length, 0); assert.equal(report.rtcFailures?.length, 8);
+  assert.deepEqual(report.rtcFailures.map(row => row.sctpCauseCode), [2, 3, 4, 5, 6, 7, 8, 9]);
+  assert.ok(report.rtcFailures.every(row => Number.isSafeInteger(row.time) && row.time > 0)); assert.equal(JSON.stringify(report).includes(secret), false); assert.equal(JSON.stringify(report).includes('private-hero-id'), false);
+  const time = report.rtcFailures[0].time; report.rtcFailures[0].sctpCauseCode = 100;
+  const again = await f.session.report(); assert.equal(again.rtcFailures[0].sctpCauseCode, 2); assert.equal(again.rtcFailures[0].time, time);
+  f.session.rtcFailures[0].channelState = secret; f.session.rtcFailures[0].address = secret;
+  const sanitized = await f.session.report(); assert.equal(sanitized.rtcFailures[0].channelState, null); assert.equal(JSON.stringify(sanitized).includes(secret), false);
+  for (const code of [-1, 65536, Infinity, NaN, '12', null]) assert.equal(connectionFailureDetails({ errorDetail: 'sctp-failure', sctpCauseCode: code }).sctpCauseCode, null);
+});
+test('admitted room failures retain prior callback context/results and restore callbacks if admission fails', async () => {
+  const f = fixture(), calls = [], failure = new Error('prior callback failed');
+  const connection = { role: 'guest', state: 'connected', closed: false, pvp: false, onState() {}, onError(...args) { assert.equal(this, connection); calls.push(args); if (args[1] === 'throw') throw failure; return 17; }, close() {} };
+  const previousError = connection.onError, previousState = connection.onState;
+  await f.session.attachGuest(connection);
+  const error = new Error('private'); error.rtcFailure = { role: 'guest', errorDetail: 'private', sctpCauseCode: '12', channelState: 'private', connectionState: 'private', iceState: 'private' };
+  assert.equal(connection.onError(error, 'extra'), 17); assert.deepEqual(calls, [[error, 'extra']]);
+  assert.throws(() => connection.onError(error, 'throw'), value => value === failure);
+  const report = await f.session.report(); assert.equal(report.rtcFailures?.length, 2); assert.equal(report.rtcFailures[0].role, 'guest');
+  for (const key of ['errorDetail', 'sctpCauseCode', 'channelState', 'connectionState', 'iceState']) assert.equal(report.rtcFailures[0][key], null);
+  const failed = fixture(); failed.runtime.PolycraftGuestWorld.GuestWorld = class { constructor() { throw new Error('admission failed'); } };
+  const other = { ...connection, onState: previousState, onError: previousError };
+  await assert.rejects(failed.session.attachGuest(other), /admission failed/); assert.equal(other.onState, previousState); assert.equal(other.onError, previousError);
 });
