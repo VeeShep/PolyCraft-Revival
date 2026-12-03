@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 
 (async () => {
+  assert.ok(!process.argv.includes('--room-webrtc') || process.argv.includes('--room-code'), 'WebRTC room acceptance requires --room-code.');
   assert.ok(!['--natural-barricade', '--natural-gate', '--natural-gatling', '--natural-campaign'].some(flag => process.argv.includes(flag)) || !['--move-outpost', '--outpost-speedup', '--save-timing', '--focus-diagnostic'].some(flag => process.argv.includes(flag)), 'Choose the earned construction or campaign phase alone.');
   assert.ok(!process.argv.includes('--room-code') || ['--coop', '--natural-campaign', '--autosave-motion'].every(flag => process.argv.includes(flag)), 'Room-code acceptance requires the earned four-player moving-autosave phase.');
   assert.ok(!process.argv.includes('--autosave-motion') || process.argv.includes('--coop') && process.argv.includes('--natural-campaign'), 'Autosave motion requires the earned visible co-op campaign fixture.');

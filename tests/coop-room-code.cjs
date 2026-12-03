@@ -26,6 +26,7 @@ function bindGuest({ hero, root = window }) {
   root.guestWorld = world; root.connection = world.connection;
 }
 module.exports = async function roomCode({ host, focusHost, directory }) {
+  const webrtc = process.argv.includes('--room-webrtc');
   const service = createRoomServer(), settings = { room: 'temporary-earned-island', password: 'temporary room password' }, admissions = [];
   let stage = 'start local room service';
   const click = async (page, focused, selector) => { await focused(); await page.locator(selector).click(); };
@@ -51,11 +52,12 @@ module.exports = async function roomCode({ host, focusHost, directory }) {
     const port = service.server.address().port; settings.url = 'ws://127.0.0.1:' + port + '/signaling'; settings.stun = 'stun:127.0.0.1:' + port;
     const probe = net.createServer(); probe.listen(0, '127.0.0.1'); await once(probe, 'listening'); const directPort = probe.address().port; await new Promise(resolve => probe.close(resolve));
     stage = 'host room through menu'; await configure(host, focusHost);
-    await host.locator('#direct-settings > summary').click(); await host.locator('#direct-address').fill('127.0.0.1'); await host.locator('#direct-port').fill(String(directPort));
+    await host.locator('#direct-settings > summary').click(); await host.locator('#direct-address').fill(webrtc ? '' : '127.0.0.1'); await host.locator('#direct-port').fill(String(directPort));
     assert.equal(await host.locator('#direct-upnp').isChecked(), false); assert.equal(await host.locator('#session-pvp').isChecked(), false);
     await connection(host, focusHost, '#host-room'); await host.waitForFunction(() => !!window.polycraft.controls.onlineWorld?.players);
     await host.waitForFunction(() => document.getElementById('multiplayer-status').textContent.includes('is open'));
     assert.equal(await host.locator('#room-password').inputValue(), ''); assert.equal(service.rooms.size, 1); await host.evaluate(bindHost);
+    if (webrtc) assert.equal(await host.evaluate(() => !!window.hostSession.forwardEndpoint?.host), false, 'No forwarded native address may bypass WebRTC.');
     await click(host, focusHost, '#close-multiplayer');
   } catch (error) { await capture(); await service.close(); throw error; }
   return {
@@ -78,7 +80,9 @@ module.exports = async function roomCode({ host, focusHost, directory }) {
         assert.equal(await option.count(), 1); await host.locator('#room-request').selectOption(await option.getAttribute('value')); await host.locator('#room-hero').selectOption(hero);
         await click(host, focusHost, '#approve-room-guest'); await page.waitForFunction(() => !!window.polycraft.controls.guestWorld?.scene.snapshot, null, { timeout: 45000 });
         await page.evaluate(bindGuest, { hero }); const route = await page.evaluate(() => window.connection.diagnostics());
-        assert.equal(route.path, 'direct TCP/TLS'); assert.equal(await page.evaluate(() => window.connection.kind), 'direct');
+        assert.equal(route.path, webrtc ? 'direct' : 'direct TCP/TLS');
+        if (webrtc) assert.equal(await page.evaluate(() => window.connection.kind !== 'direct' && window.connection.pc?.connectionState === 'connected'), true, 'A real connected RTCPeerConnection is required.');
+        else assert.equal(await page.evaluate(() => window.connection.kind), 'direct');
         assert.equal(await page.locator('#manual-invite-tools').isHidden(), true); assert.equal(await page.locator('#room-password').inputValue(), '');
         await click(host, focusHost, '#close-multiplayer'); await click(page, focused, '#close-multiplayer');
         admissions.push({ hero, path: route.path, approved: true }); fs.writeFileSync(path.join(directory, 'room-code-admissions.json'), JSON.stringify(admissions, null, 2));

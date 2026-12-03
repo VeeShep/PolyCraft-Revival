@@ -30,6 +30,13 @@ test('room-code CLI is restricted to the isolated earned four-player motion phas
     assert.equal(result.status, 1); assert.match(result.stderr, /Room-code acceptance requires/); assert.doesNotMatch(result.stderr, /ENOENT|electron.launch/);
   }
 });
+test('WebRTC room CLI refuses unrelated phases before fixture access or game launch', () => {
+  const { spawnSync } = require('node:child_process');
+  for (const flags of [['--room-webrtc'], ['--coop', '--room-webrtc'], ['--coop', '--natural-campaign', '--autosave-motion', '--room-webrtc']]) {
+    const result = spawnSync(process.execPath, [path.join(__dirname, 'worker-reload-smoke.cjs'), ...flags], { encoding: 'utf8', env: { ...process.env, POLYCRAFT_WORKER_FIXTURE: '/missing-room-ui-fixture' } });
+    assert.equal(result.status, 1); assert.match(result.stderr, /WebRTC room acceptance requires --room-code/); assert.doesNotMatch(result.stderr, /ENOENT|electron.launch/);
+  }
+});
 
 test('room test activates real window/content APIs while retaining native focus refusal and bounded observations', () => {
   const calls = [], window = { id: 7, show: () => calls.push('show'), moveTop: () => calls.push('top'), focus: () => calls.push('window-focus'), isFocused: () => false, isVisible: () => true, isMinimized: () => false,
