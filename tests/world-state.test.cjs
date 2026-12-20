@@ -2,6 +2,24 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { captureSnapshot, validateSnapshot, createDelta, validateDelta, applyDelta, LIMITS } = require('../desktop/world-state.js');
+function comparisonReference(legacy = false, json = JSON) {
+  const fs = require('node:fs'), vm = require('node:vm'), { createRequire } = require('node:module');
+  const file = require.resolve('../desktop/world-state.js');
+  let source = fs.readFileSync(file, 'utf8');
+  if (legacy) {
+    const declarations = [];
+    require('@babel/traverse').default(require('@babel/parser').parse(source), {
+      FunctionDeclaration(path) { if (path.node.id?.name === 'same') declarations.push(path.node); },
+      VariableDeclarator(path) { if (path.node.id.name === 'same') declarations.push(path.parentPath.node); }
+    });
+    assert.equal(declarations.length, 1, 'The reference must replace exactly the private comparison, retaining validation and delta logic.');
+    const [declaration] = declarations;
+    source = source.slice(0, declaration.start) + 'const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);' + source.slice(declaration.end);
+  }
+  const module = { exports: {} };
+  vm.runInNewContext(source, { module, require: createRequire(file), structuredClone, JSON: json });
+  return module.exports;
+}
 function fixture() {
   const location = new Float32Array([2, 3, 4]), scale = new Float32Array([1, 1, 1]);
   const transform = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 2, 3, 4]);
@@ -528,4 +546,63 @@ test('worker cues capture native waiting precedence and sleeping fallback indepe
     const patch = createDelta(previous, next); patch.spaces = [{ index: 0, remove: [], entities: [{ id: 'pickup', workerCue: invalid }] }];
     assert.throws(() => validateDelta(patch), /Invalid world snapshot/);
   }
+});
+
+test('delta bytes match legacy JSON comparison across validated guest views and seeded mutations', () => {
+  const legacy = comparisonReference(true);
+  let seed = 1234567;
+  const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+  for (let sample = 0; sample < 160; sample++) {
+    const f = fixture(), previous = captureSnapshot(f.game, f.entities[sample % 2]);
+    for (const entity of previous.spaces[0].entities) {
+      entity.mesh.skin = sample % 3 ? Array.from({ length: 12 * (1 + sample % 8) }, () => random() - .5) : null;
+      entity.health.damage = sample % 4 ? null : { changedAt: 0, onlyOffscreen: false };
+    }
+    previous.audio = { sequence: 1, events: [{ id: 1, op: 'play', name: 'aud_shotgunshot', entity: 'hero', location: [1,2,3], fade: 0, time: .5, target: null }], loops: [] };
+    previous.effects = { sequence: 1, events: [{ id: 1, time: .5, name: 'vfx_hit_e_generic1', location: [1,2,3], direction: null, entity: 'hero', scale: 1, dilation: 1 }], active: [] };
+    const next = structuredClone(previous); next.tick++; next.time += 1 / 60;
+    const hero = next.spaces[0].entities.find(entity => entity.id === next.hero);
+    if (sample % 2) hero.location[0] = random() * 20 - 10;
+    if (sample % 3) hero.mesh.skin[0] += .001;
+    if (sample % 5 === 0) hero.mesh = null;
+    if (sample % 7 === 0) hero.health = null;
+    if (sample % 4 === 0) next.spaces[0].entities.reverse();
+    if (sample % 6 === 0) next.spaces[0].blocks[0].location[0] = -0;
+    if (sample % 8 === 0) next.spaces[0].blocks.push(structuredClone(next.spaces[0].blocks[0]));
+    if (hero.mesh && sample % 9 === 0) hero.mesh = Object.fromEntries(Object.entries(hero.mesh).reverse());
+    for (const field of ['audio','effects']) {
+      if (sample % 3 === 0) next[field].events[0].location[0] += .25;
+      if (sample % 4 === 0) next[field].events = [];
+      if (sample % 5 === 0) { next[field].sequence++; next[field].events.push({ ...structuredClone(previous[field].events[0]), id: 2, time: next.time }); }
+    }
+    validateSnapshot(previous); validateSnapshot(next);
+    const before = JSON.stringify(previous), future = JSON.stringify(next), expected = legacy.createDelta(previous, next), actual = createDelta(previous, next);
+    assert.equal(JSON.stringify(actual), JSON.stringify(expected), 'Byte-equivalent patch for sample ' + sample);
+    assert.deepEqual(applyDelta(previous, actual), next);
+    assert.equal(JSON.stringify(previous), before); assert.equal(JSON.stringify(next), future);
+  }
+});
+
+test('validated delta comparison avoids JSON encoding while preserving the full transfer', () => {
+  let encodes = 0;
+  const measured = comparisonReference(false, { stringify(value) { encodes++; return JSON.stringify(value); } });
+  const previous = captureSnapshot(fixture().game), next = structuredClone(previous); next.tick++;
+  next.spaces[0].entities[0].mesh.skin = Array(768).fill(.125);
+  const delta = measured.createDelta(previous, next);
+  assert.equal(encodes, 0, 'Comparisons must not allocate JSON strings.');
+  assert.deepEqual(applyDelta(previous, delta), next);
+});
+
+test('reordered mesh keys do not emit an invalid empty partial mesh', () => {
+  const previous = captureSnapshot(fixture().game), next = structuredClone(previous); next.tick++;
+  next.spaces[0].entities[0].mesh = Object.fromEntries(Object.entries(next.spaces[0].entities[0].mesh).reverse());
+  const legacy = comparisonReference(true);
+  // Reproduce the old sender assignment independently of the corrected sender guard.
+  const malformed = legacy.createDelta(previous, next);
+  malformed.spaces = [{ index: 0, remove: [], entities: [{ id: 'hero', mesh: {} }] }];
+  assert.throws(() => validateDelta(malformed), /invalid entity mesh/);
+  const actual = createDelta(previous, next);
+  assert.deepEqual(actual.spaces, []);
+  validateDelta(actual);
+  assert.deepEqual(applyDelta(previous, actual), next);
 });

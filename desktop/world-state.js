@@ -151,7 +151,22 @@
     snapshot.combat = target && target !== hero && !target.shouldBeDestroyed() && ids.has(target.name) ? { target: target.name, inDamageRange: !!automatic.isWithinDamageRange(target.getv3Location()) } : null;
     return validateSnapshot(snapshot);
   }
-  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  // Compare validated wire values in their original key order without encoding them.
+  function same(a, b) {
+    if (a === b) return true;
+    if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+    const array = Array.isArray(a);
+    if (array !== Array.isArray(b)) return false;
+    if (array) {
+      if (a.length !== b.length) return false;
+      for (let i = 0; i < a.length; i++) if (!same(a[i], b[i])) return false;
+      return true;
+    }
+    const left = Object.keys(a), right = Object.keys(b);
+    if (left.length !== right.length) return false;
+    for (let i = 0; i < left.length; i++) if (left[i] !== right[i] || !same(a[left[i]], b[right[i]])) return false;
+    return true;
+  }
   function journalChanges(previous, next) {
     const records = new Map(previous.events.map(event => [event.id, event]));
     return { ...next, events: next.events.filter(event => !same(records.get(event.id), event)) };
@@ -184,7 +199,10 @@
         if (!prior) { patch.entities.push(entity); continue; }
         const changed = { id: entity.id };
         for (const key of entityFields) if (!same(prior[key], entity[key])) {
-          if (key === 'mesh' && prior.mesh && entity.mesh) changed.mesh = Object.fromEntries(meshFields.filter(field => !same(prior.mesh[field], entity.mesh[field])).map(field => [field, entity.mesh[field]]));
+          if (key === 'mesh' && prior.mesh && entity.mesh) {
+            const mesh = Object.fromEntries(meshFields.filter(field => !same(prior.mesh[field], entity.mesh[field])).map(field => [field, entity.mesh[field]]));
+            if (Object.keys(mesh).length) changed.mesh = mesh;
+          }
           else changed[key] = entity[key];
         }
         if (Object.keys(changed).length > 1) patch.entities.push(changed);
