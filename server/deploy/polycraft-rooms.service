@@ -1,0 +1,27 @@
+[Unit]
+Description=PolyCraft room signaling service
+After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=polycraft-rooms
+Group=polycraft-rooms
+WorkingDirectory=/opt/polycraft-rooms/current
+EnvironmentFile=/etc/polycraft-rooms/rooms.env
+ExecStartPre=/usr/bin/node server/deploy/check-config.cjs
+ExecStart=/usr/bin/node server/rooms.cjs
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

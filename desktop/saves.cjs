@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
+const { measure } = require('./performance.js');
 const { KEY: COOP_KEY, validateCoop } = require('./coop-data.js');
 const { KEY: QUEST_KEY, validateQuests } = require('./quests.js');
 
@@ -98,9 +99,10 @@ function emptyState() {
   return { userData: {}, userItems: {}, badges: {}, cheats: { enabled: false, invincible: false, instantBuild: false, everEnabled: false } };
 }
 class Saves {
-  constructor(directory, io = fs) {
+  constructor(directory, io = fs, onPerformance) {
     this.directory = directory;
     this.io = io;
+    this.onPerformance = onPerformance;
     io.mkdirSync(directory, { recursive: true });
   }
   file(id) {
@@ -159,24 +161,43 @@ class Saves {
     }
   }
   save(id, state, name) {
-    const file = this.file(id);
-    const { save: previous, contents: previousContents } = this.loadSnapshot(id);
-    const next = { format: 'polycraft-offline', version: Math.max(previous.version, versionForState(state)), name: validName(name ?? previous.name), updatedAt: new Date().toISOString(), state: withHistory(state, previous.state.cheats.everEnabled) };
-    const contents = JSON.stringify(next);
-    if (Buffer.byteLength(contents) > MAX_BYTES) throw new Error('Save exceeds 32 MB.');
-    if (previous.version === 1) this.atomic(file + '.pre-v2', previousContents, true);
-    if (previous.version < 3 && next.version === 3) this.atomic(file + '.pre-v3', previousContents, true);
-    const oldCoop = previous.state.userData[COOP_KEY], newCoop = next.state.userData[COOP_KEY];
-    if (next.version === 4 && (previous.version < 4 || (oldCoop && newCoop && JSON.parse(oldCoop).version === 1 && JSON.parse(newCoop).version === 2))) this.atomic(file + '.pre-v4', previousContents, true);
-    if (next.version >= 5 && (previous.version < 5 || (oldCoop && newCoop && JSON.parse(oldCoop).version < 3 && JSON.parse(newCoop).version >= 3))) this.atomic(file + '.pre-v5', previousContents, true);
-    if (next.version >= 6 && (previous.version < 6 || (oldCoop && newCoop && JSON.parse(oldCoop).version < 4 && JSON.parse(newCoop).version === 4))) this.atomic(file + '.pre-v6', previousContents, true);
-    if (next.version >= 7 && previous.version < 7) this.atomic(file + '.pre-v7', previousContents, true);
-    if (next.version >= 8 && previous.version < 8) this.atomic(file + '.pre-v8', previousContents, true);
-    // Carry history into recovery so rolling back a checkpoint cannot erase known cheat use.
-    const backupState = withHistory(previous.state, next.state.cheats.everEnabled);
-    this.atomic(file + '.bak', JSON.stringify({ format: previous.format, version: next.version, name: previous.name, updatedAt: previous.updatedAt, state: backupState }));
-    this.atomic(file, contents);
-    return this.load(id);
+    const file = this.file(id), startedAt = performance.now();
+    const timing = { version: 1, outcome: 'failed', phase: 'prepare', prepareMs: 0, serializeMs: 0, commitMs: 0, readbackMs: 0, totalMs: 0, bytes: 0 };
+    try {
+      const { previous, previousContents, next } = measure(timing, 'prepareMs', () => {
+        const { save: previous, contents: previousContents } = this.loadSnapshot(id);
+        const next = { format: 'polycraft-offline', version: Math.max(previous.version, versionForState(state)), name: validName(name ?? previous.name), updatedAt: new Date().toISOString(), state: withHistory(state, previous.state.cheats.everEnabled) };
+        return { previous, previousContents, next };
+      });
+      timing.phase = 'serialize';
+      const contents = measure(timing, 'serializeMs', () => {
+        const value = JSON.stringify(next); timing.bytes = Buffer.byteLength(value);
+        if (timing.bytes > MAX_BYTES) throw new Error('Save exceeds 32 MB.');
+        return value;
+      });
+      timing.phase = 'commit';
+      measure(timing, 'commitMs', () => {
+        if (previous.version === 1) this.atomic(file + '.pre-v2', previousContents, true);
+        if (previous.version < 3 && next.version === 3) this.atomic(file + '.pre-v3', previousContents, true);
+        const oldCoop = previous.state.userData[COOP_KEY], newCoop = next.state.userData[COOP_KEY];
+        if (next.version === 4 && (previous.version < 4 || (oldCoop && newCoop && JSON.parse(oldCoop).version === 1 && JSON.parse(newCoop).version === 2))) this.atomic(file + '.pre-v4', previousContents, true);
+        if (next.version >= 5 && (previous.version < 5 || (oldCoop && newCoop && JSON.parse(oldCoop).version < 3 && JSON.parse(newCoop).version >= 3))) this.atomic(file + '.pre-v5', previousContents, true);
+        if (next.version >= 6 && (previous.version < 6 || (oldCoop && newCoop && JSON.parse(oldCoop).version < 4 && JSON.parse(newCoop).version === 4))) this.atomic(file + '.pre-v6', previousContents, true);
+        if (next.version >= 7 && previous.version < 7) this.atomic(file + '.pre-v7', previousContents, true);
+        if (next.version >= 8 && previous.version < 8) this.atomic(file + '.pre-v8', previousContents, true);
+        // Carry history into recovery so rolling back a checkpoint cannot erase known cheat use.
+        const backupState = withHistory(previous.state, next.state.cheats.everEnabled);
+        this.atomic(file + '.bak', JSON.stringify({ format: previous.format, version: next.version, name: previous.name, updatedAt: previous.updatedAt, state: backupState }));
+        this.atomic(file, contents);
+      });
+      timing.phase = 'readback';
+      const result = measure(timing, 'readbackMs', () => this.load(id));
+      timing.outcome = 'ok';
+      return result;
+    } finally {
+      timing.totalMs = performance.now() - startedAt;
+      try { Promise.resolve(this.onPerformance?.(timing)).catch(() => {}); } catch { /* Diagnostics must not change a save outcome. */ }
+    }
   }
   create(name, state = emptyState(), minimumVersion = 2) {
     if (![2, 3, 4, 5, 6, 7, 8].includes(minimumVersion)) throw new Error('Unsupported save format or version.');

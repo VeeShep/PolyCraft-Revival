@@ -36,7 +36,7 @@ for (const testData of [undefined, '/tmp/polycraft-muted-test']) test('local ful
     dialog: {}, Menu: { buildFromTemplate: value => value, setApplicationMenu() {} }
   };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../desktop/main.cjs'), 'utf8'), {
-    require: name => name === 'electron' ? electron : name === './saves.cjs' ? { Saves: class {} } : name === './logging.cjs' ? { createLogger: () => () => {} } : name === './direct-network.cjs' ? { DirectNetwork: class extends require('../desktop/direct-network.cjs').DirectNetwork { constructor(emit) { super(emit); direct = this; } } } : name === './room-socket.cjs' ? { RoomSocket: class extends require('../desktop/room-socket.cjs').RoomSocket { constructor(emit) { super(emit); room = this; } } } : require(name),
+    require: name => name === './performance.js' ? require('../desktop/performance.js') : name === 'electron' ? electron : name === './saves.cjs' ? { Saves: class {} } : name === './logging.cjs' ? { createLogger: () => () => {} } : name === './direct-network.cjs' ? { DirectNetwork: class extends require('../desktop/direct-network.cjs').DirectNetwork { constructor(emit) { super(emit); direct = this; } } } : name === './room-socket.cjs' ? { RoomSocket: class extends require('../desktop/room-socket.cjs').RoomSocket { constructor(emit) { super(emit); room = this; } } } : require(name),
     __dirname: path.join(__dirname, '../desktop'), process: { env: testData ? { POLYCRAFT_TEST_DATA: testData } : {}, platform: 'darwin', versions: {}, on() {} }, URL, Response
   });
   await new Promise(resolve => setImmediate(resolve));
@@ -58,6 +58,10 @@ for (const testData of [undefined, '/tmp/polycraft-muted-test']) test('local ful
   await assert.rejects(handlers['polycraft:room']({ sender: null, senderFrame: contents.mainFrame }, 'open', {}), /Invalid caller/);
   assert.throws(() => require('../desktop/room-protocol.js').serverUrl('ws://example.com/signaling'));
   assert.equal(await handlers['polycraft:version'](event), 'test');
+  const timing = { version: 1, mode: 'solo', outcome: 'ok', phase: 'persist', checkpointMs: 5, captureMs: 1, serializeMs: 2, persistMs: 3, totalMs: 8 };
+  await handlers['polycraft:reportPerformance'](event, timing);
+  await assert.rejects(handlers['polycraft:reportPerformance']({ sender: null, senderFrame: contents.mainFrame }, timing), /Invalid caller/);
+  await assert.rejects(handlers['polycraft:reportPerformance'](event, { ...timing, secret: 'private' }), /Invalid save performance/);
   await handlers['polycraft:reportGraphics'](event, JSON.stringify({ defaultDepthBits: 24, floatPolicy: 'highp' }));
   for (const value of [null, '{}'.repeat(5000), '[]', 'null', 'broken']) await assert.rejects(handlers['polycraft:reportGraphics'](event, value));
   await handlers['polycraft:onlineMode'](event, true);

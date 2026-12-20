@@ -15,7 +15,7 @@ test('fresh checkpoints wait for an older write then capture again, serializing 
   const started = new Promise(resolve => { firstStarted = resolve; });
   const gate = new Promise(resolve => { release = resolve; });
   const context = { bridge: {}, status() {}, controls: { checkpoint: async () => { captures.push(version); return { version }; } },
-    window: { desktop: { save: async (id, state) => {
+    window: { PolycraftPerformance: require('../desktop/performance.js'), desktop: { save: async (id, state) => {
       assert.equal(active++, 0, 'Disk writes never overlap'); writes.push(state.version);
       if (writes.length === 1) { firstStarted(); await gate; }
       active--; return { id, updatedAt: 0, state };

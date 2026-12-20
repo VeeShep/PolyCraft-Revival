@@ -321,12 +321,14 @@ test('online captures occur only after simulation and checkpoint preserves the c
   controls.writeCheckpoint = () => { bridge.state.tick = tick; };
   let settled = 0;
   controls.settle = async () => { if (++settled === 2) bridge.state.tick = 999; };
-  const checkpoint = controls.checkpoint(bridge);
+  const timing = {}, checkpoint = controls.checkpoint(bridge, timing);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(world.captures.length, 1);
   tick = 12; events.length = 0;
   world.beginTick(); world.endTick();
   assert.deepEqual(await checkpoint, { tick: 12 });
+  assert.ok(Number.isFinite(timing.captureMs) && timing.captureMs >= 0);
+  assert.ok(Number.isFinite(timing.serializeMs) && timing.serializeMs >= 0);
   assert.equal(bridge.state.tick, 999, 'Later bridge activity does not change captured data');
   assert.deepEqual(events, ['play-state', 'begin', 'simulation']);
   assert.equal(controls.paused, undefined, 'Saving does not pause local input or the world');

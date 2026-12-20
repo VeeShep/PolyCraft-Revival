@@ -1,9 +1,11 @@
 'use strict';
 const { app, BrowserWindow, protocol, ipcMain, dialog, Menu, crashReporter } = require('electron');
 const path = require('node:path');
+const { performance } = require('node:perf_hooks');
 const { readFile } = require('node:fs/promises');
 const { Saves } = require('./saves.cjs');
 const { createLogger } = require('./logging.cjs');
+const { validateCheckpointTiming } = require('./performance.js');
 const { DirectNetwork } = require('./direct-network.cjs');
 const { RoomSocket } = require('./room-socket.cjs');
 
@@ -27,7 +29,7 @@ app.whenReady().then(() => {
   log('startup-phase', { phase: 'crash-reporter-start' });
   crashReporter.start({ uploadToServer: false });
   log('startup-phase', { phase: 'crash-reporter-ready' });
-  saves = new Saves(path.join(app.getPath('userData'), 'saves'));
+  saves = new Saves(path.join(app.getPath('userData'), 'saves'), undefined, timing => log('save-store-performance', timing));
   log('startup-phase', { phase: 'saves-ready' });
   protocol.handle('polycraft', async request => {
     const url = new URL(request.url);
@@ -41,12 +43,13 @@ app.whenReady().then(() => {
   });
   const handle = (name, handler) => ipcMain.handle('polycraft:' + name, async (event, ...args) => {
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || !event.senderFrame.url.startsWith('polycraft://game/desktop/')) throw new Error('Invalid caller.');
+    const startedAt = performance.now();
     try {
       const result = await handler(...args);
-      if (['save', 'create', 'load', 'rename', 'remove', 'import', 'export'].includes(name)) log('operation-ok', { operation: name });
+      if (['save', 'create', 'load', 'rename', 'remove', 'import', 'export'].includes(name)) log('operation-ok', { operation: name, durationMs: performance.now() - startedAt });
       return result;
     } catch (error) {
-      log('operation-failed', { operation: name, message: error.message, stack: error.stack });
+      log('operation-failed', { operation: name, durationMs: performance.now() - startedAt, message: error.message, stack: error.stack });
       throw error;
     }
   });
@@ -54,6 +57,7 @@ app.whenReady().then(() => {
     if (typeof message !== 'string' || message.length > 8192 || typeof stack !== 'string' || stack.length > 8192) throw new Error('Invalid diagnostic message.');
     log('renderer-error', { message, stack });
   });
+  handle('reportPerformance', timing => { log('save-checkpoint-performance', validateCheckpointTiming(timing)); });
   handle('reportGraphics', json => {
     if (typeof json !== 'string' || json.length > 8192) throw new Error('Invalid graphics diagnostic.');
     const details = JSON.parse(json);

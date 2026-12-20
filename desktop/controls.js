@@ -1,5 +1,6 @@
 'use strict';
 (function (root) {
+  const { measure } = typeof module !== 'undefined' ? require('./performance.js') : root.PolycraftPerformance;
   const { KEY: QUEST_KEY, QuestRewards } = typeof module !== 'undefined' ? require('./quests.js') : root.PolycraftQuests;
   const { CampaignRewards } = typeof module !== 'undefined' ? require('./campaign.js') : root.PolycraftCampaign;
   const { HostEffects } = typeof module !== 'undefined' ? require('./world-effects.js') : root.PolycraftWorldEffects;
@@ -239,18 +240,18 @@
       }
       this.fullscreen = entered;
     }
-    async checkpoint(bridge) {
+    async checkpoint(bridge, timing) {
       if (!this.ready()) throw new Error('The island is still loading. Please wait before saving or closing.');
-      if (this.onlineWorld) return this.onlineWorld.checkpoint(bridge);
+      if (this.onlineWorld) return this.onlineWorld.checkpoint(bridge, timing);
       const game = this.manager();
       const wasPaused = this.paused;
       this.pause(true);
       try {
         // Finish reward callbacks before capturing world and player state together.
         await this.settle(bridge, game);
-        this.writeCheckpoint();
+        measure(timing, 'captureMs', () => this.writeCheckpoint());
         await this.settle(bridge, game);
-        return JSON.parse(JSON.stringify(bridge.state));
+        return measure(timing, 'serializeMs', () => JSON.parse(JSON.stringify(bridge.state)));
       } finally { this.pause(wasPaused); }
     }
     writeCheckpoint() {

@@ -31,8 +31,8 @@
     while (saving) { if (!fresh) return saving; await saving; }
     saving = (async () => {
       status('Saving…');
-      const state = await controls.checkpoint(bridge);
-      slot = await window.desktop.save(slot.id, state);
+      slot = await window.PolycraftPerformance.checkpoint(controls, bridge,
+        state => window.desktop.save(slot.id, state), timing => window.desktop.reportPerformance(timing));
       status('Saved locally at ' + new Date(slot.updatedAt).toLocaleTimeString());
     })();
     try { await saving; } finally { saving = null; }

@@ -1,6 +1,6 @@
 # PolyCraft room service
 
-This small Node service lets Beta 57 players join by **room name and password**, without copying WebRTC invitations/replies. It exchanges connection information; it does not simulate an island, relay gameplay or store saves. No service is automatically deployed by the game.
+This small Node service lets compatible PolyCraft Offline clients join by **room name and password**, without copying WebRTC invitations/replies. It exchanges connection information; it does not simulate an island, relay gameplay or store saves. No service is automatically deployed by the game.
 
 ## Local development
 
@@ -49,6 +49,8 @@ wss://rooms.your-domain.example/signaling
 ```
 
 The game remembers only that server URL. Room names/passwords and TURN credentials are not written to island saves or local settings. The service logs its startup address only; avoid adding proxy logging that captures WebSocket bodies, passwords, SDP, candidates or tokens. Optional coturn credential issuance uses a private shared secret in the server environment; it is never sent to players or included in app packages.
+
+For a pinned, unprivileged Linux installation, use the [systemd deployment package](deploy/README.md). It includes an environment preflight, unit and install/upgrade/rollback instructions. Actual Linux/public-host acceptance remains open.
 
 ## Player flow
 

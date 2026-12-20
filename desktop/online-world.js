@@ -1,5 +1,6 @@
 'use strict';
 (function (root) {
+  const { measure } = typeof module !== 'undefined' ? require('./performance.js') : root.PolycraftPerformance;
   const { HostSession } = typeof module !== 'undefined' ? require('./multiplayer.js') : root.PolycraftMultiplayer;
   const { captureSnapshot, createDelta } = typeof module !== 'undefined' ? require('./world-state.js') : root.PolycraftWorldState;
   const { CoopPlayers } = typeof module !== 'undefined' ? require('./coop-players.js') : root.PolycraftCoopPlayers;
@@ -147,7 +148,7 @@
       this.game.gameClock.prevEngineTime = now; this.game.prevAppCurrentTime = now;
       if (!this.closed || !this.game.isPaused()) this.game.gameClock.resume();
     }
-    async checkpoint(bridge) {
+    async checkpoint(bridge, timing) {
       await this.controls.settle(bridge, this.game);
       let state;
       do {
@@ -155,14 +156,13 @@
         state = await this.atRewardBoundary(() => {
           if (this.construction?.pending.size) return null;
           this.game.desktopQuestRewards?.assertHealthy();
-          this.players?.capture();
-          this.controls.writeCheckpoint();
+          measure(timing, 'captureMs', () => { this.players?.capture(); this.controls.writeCheckpoint(); });
           // LocalBridge applies writes synchronously; preserve this exact tick while acknowledgements finish.
-          return JSON.stringify(bridge.state);
+          return measure(timing, 'serializeMs', () => JSON.stringify(bridge.state));
         });
       } while (state === null);
       await this.controls.settle(bridge, this.game);
-      return JSON.parse(state);
+      return measure(timing, 'serializeMs', () => JSON.parse(state));
     }
     async enablePlayers(bridge) {
       if (this.players) throw new Error('Co-op heroes are already active.');
